@@ -24,7 +24,7 @@ export async function POST(request: Request) {
     );
   }
 
-  const limit = checkCustomerRateLimit(request, parsed.data.qrToken, 'order');
+  const limit = await checkCustomerRateLimit(request, parsed.data.qrToken, 'order');
   if (!limit.allowed) return rateLimitExceededResponse(limit);
 
   if (!isServiceRoleEnvConfigured()) {

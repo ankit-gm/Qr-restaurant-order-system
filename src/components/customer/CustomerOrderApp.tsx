@@ -87,6 +87,28 @@ const STATUS_BADGE: Record<OrderStatus, { label: string; className: string }> = 
   cancelled: { label: 'Cancelled', className: 'bg-red-100 text-red-800' },
 };
 
+interface RazorpayCheckoutInstance {
+  open(): void;
+}
+
+interface RazorpayWindow extends Window {
+  Razorpay?: new (options: Record<string, unknown>) => RazorpayCheckoutInstance;
+}
+
+function loadRazorpayScript(): Promise<boolean> {
+  return new Promise((resolve) => {
+    if (typeof window === 'undefined') return resolve(false);
+    if ((window as RazorpayWindow).Razorpay) return resolve(true);
+
+    const script = document.createElement('script');
+    script.src = 'https://checkout.razorpay.com/v1/checkout.js';
+    script.async = true;
+    script.onload = () => resolve(true);
+    script.onerror = () => resolve(false);
+    document.body.appendChild(script);
+  });
+}
+
 function createIdempotencyKey(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
     return crypto.randomUUID();
@@ -109,6 +131,7 @@ export function CustomerOrderApp({ qrToken }: { qrToken: string }) {
   const [customerNote, setCustomerNote] = useState('');
   const [cartOpen, setCartOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [payingOnline, setPayingOnline] = useState(false);
   const [orderMessage, setOrderMessage] = useState<{
     type: 'success' | 'error';
     text: string;
@@ -267,6 +290,138 @@ export function CustomerOrderApp({ qrToken }: { qrToken: string }) {
     });
   }
 
+  async function handlePayOnline() {
+    if (payingOnline || !isBillingLocked) return;
+    setPayingOnline(true);
+    setOrderMessage(null);
+
+    try {
+      const loaded = await loadRazorpayScript();
+      if (!loaded || !(window as RazorpayWindow).Razorpay) {
+        setOrderMessage({
+          type: 'error',
+          text: 'Could not load Razorpay Checkout. Check your internet connection or pay at the counter.',
+        });
+        return;
+      }
+
+      const createRes = await fetch('/api/customer/payments/create-order', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ qrToken }),
+      });
+      const createData = (await createRes.json()) as {
+        error?: string;
+        razorpayOrderId?: string;
+        amountPaise?: number;
+        currency?: string;
+        keyId?: string;
+        restaurantName?: string;
+        tableLabel?: string;
+      };
+
+      if (!createRes.ok || !createData.razorpayOrderId || !createData.keyId) {
+        setOrderMessage({
+          type: 'error',
+          text: createData.error ?? 'Could not start online payment.',
+        });
+        return;
+      }
+
+      const orderId = createData.razorpayOrderId;
+      const RazorpayCtor = (window as RazorpayWindow).Razorpay!;
+
+      const checkout = new RazorpayCtor({
+        key: createData.keyId,
+        amount: createData.amountPaise,
+        currency: createData.currency ?? 'INR',
+        name: createData.restaurantName ?? menuData?.restaurant.name ?? 'Spice Route Kitchen',
+        description: `Table ${createData.tableLabel ?? menuData?.table.label ?? ''} Bill (Test Mode)`,
+        order_id: orderId,
+        handler: async (response: {
+          razorpay_order_id: string;
+          razorpay_payment_id: string;
+          razorpay_signature: string;
+        }) => {
+          // NEVER trust browser payment success directly — verify on the server.
+          setOrderMessage({
+            type: 'success',
+            text: 'Payment submitted — verifying with server…',
+          });
+          const verifyRes = await fetch('/api/customer/payments/verify', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              qrToken,
+              razorpayOrderId: response.razorpay_order_id,
+              razorpayPaymentId: response.razorpay_payment_id,
+              razorpaySignature: response.razorpay_signature,
+            }),
+          });
+          const verifyData = (await verifyRes.json()) as {
+            error?: string;
+            outcome?: string;
+            message?: string;
+            result?: { outcome?: string; invoice_number?: string };
+          };
+          if (!verifyRes.ok) {
+            setOrderMessage({
+              type: 'error',
+              text:
+                verifyData.error ??
+                'Payment verification failed. Please check with staff before retrying.',
+            });
+          } else if (verifyData.outcome === 'pending_verification') {
+            setOrderMessage({
+              type: 'success',
+              text:
+                verifyData.message ??
+                'Waiting for server confirmation from Razorpay.',
+            });
+          } else if (verifyData.result?.outcome === 'paid') {
+            setOrderMessage({
+              type: 'success',
+              text: `Payment confirmed! Invoice ${verifyData.result.invoice_number ?? ''}. Thank you for dining with us.`,
+            });
+          } else {
+            setOrderMessage({
+              type: 'success',
+              text: 'Payment received by server. Staff will confirm your bill shortly.',
+            });
+          }
+          await fetchStatus();
+        },
+        modal: {
+          ondismiss: async () => {
+            await fetch('/api/customer/payments/fail', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                qrToken,
+                razorpayOrderId: orderId,
+                reason: 'Checkout dismissed by guest',
+              }),
+            });
+            setOrderMessage({
+              type: 'error',
+              text: 'Payment cancelled. Ask staff if you need to reopen your table or retry.',
+            });
+          },
+        },
+        theme: { color: '#b45309' },
+      });
+
+      checkout.open();
+    } catch {
+      setOrderMessage({
+        type: 'error',
+        text: 'Could not start online payment. Please try again or pay at the counter.',
+      });
+    } finally {
+      setPayingOnline(false);
+    }
+  }
+
   async function handlePlaceOrder() {
     if (submitting || cartItems.length === 0 || isBillingLocked) return;
     setSubmitting(true);
@@ -396,9 +551,21 @@ export function CustomerOrderApp({ qrToken }: { qrToken: string }) {
         </div>
 
         {isBillingLocked && (
-          <div className="mt-3 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-900">
-            Billing is in progress for this table. New orders are paused — ask
-            staff to reopen if you&apos;d like to add more items.
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-900">
+            <span>
+              Billing is locked for this table. New orders are paused — ask staff
+              to reopen if needed.
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab('orders');
+                void fetchStatus();
+              }}
+              className="rounded-lg bg-amber-700 px-2.5 py-1 text-[11px] font-bold text-white"
+            >
+              View &amp; Pay Bill
+            </button>
           </div>
         )}
       </header>
@@ -673,10 +840,29 @@ export function CustomerOrderApp({ qrToken }: { qrToken: string }) {
                       <span>{formatINR(statusData.billEstimate.sgstPaise, { showDecimals: true })}</span>
                     </div>
                     <div className="flex justify-between border-t border-stone-200 pt-1.5 text-sm font-bold text-stone-900">
-                      <span>Estimated Total</span>
+                      <span>{isBillingLocked ? 'Final Bill Total' : 'Estimated Total'}</span>
                       <span>{formatINR(statusData.billEstimate.totalPaise, { showDecimals: true })}</span>
                     </div>
                   </div>
+
+                  {isBillingLocked && statusData.billEstimate.totalPaise >= 100 && (
+                    <div className="mt-3 border-t border-stone-100 pt-3">
+                      <button
+                        type="button"
+                        disabled={payingOnline}
+                        onClick={() => void handlePayOnline()}
+                        className="w-full rounded-xl bg-emerald-700 px-4 py-3 text-sm font-bold text-white transition hover:bg-emerald-800 disabled:opacity-60"
+                      >
+                        {payingOnline
+                          ? 'Starting Razorpay…'
+                          : `Pay ${formatINR(statusData.billEstimate.totalPaise, { showDecimals: true })} Online (Test Mode)`}
+                      </button>
+                      <p className="mt-1.5 text-center text-[11px] text-stone-500">
+                        Amount is calculated on the server. Bill closes only after
+                        verified Razorpay confirmation.
+                      </p>
+                    </div>
+                  )}
                 </div>
               )}
             </div>

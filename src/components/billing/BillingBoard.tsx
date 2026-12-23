@@ -359,7 +359,7 @@ export function BillingBoard({
                         Mark Cash Paid ({formatINR(session.breakdown.totalPaise, { showDecimals: true })})
                       </button>
                       <p className="text-center text-[11px] text-stone-500">
-                        Online Razorpay checkout will be added in Phase 5.
+                        Guests can also pay online (Razorpay test mode) from their phone while locked.
                       </p>
                       <button
                         type="button"

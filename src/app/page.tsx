@@ -8,7 +8,7 @@ export default function HomePage() {
     { label: 'Waiter Desk', path: '/waiter', phase: 'Ready', href: '/waiter' },
     { label: 'Billing & GST Invoices', path: '/billing', phase: 'Ready', href: '/billing' },
     { label: 'Admin & QR Codes', path: '/admin', phase: 'Ready', href: '/admin' },
-    { label: 'Reports & Razorpay', path: '/admin/reports', phase: 'Phase 5', href: null },
+    { label: 'Reports & GST (IST)', path: '/admin/reports', phase: 'Ready', href: '/admin/reports' },
   ];
 
   return (
@@ -21,10 +21,10 @@ export default function HomePage() {
           QR Table Ordering
         </h1>
         <p className="mt-2 text-sm leading-6 text-stone-600">
-          Phase 4 complete in code: staff auth, customer ordering, live kitchen
-          queue, waiter desk, billing &amp; printable invoices, and admin console
-          with QR generation. Live Supabase flows remain untested (see{' '}
-          <span className="font-mono text-xs">TESTING.md</span>).
+          All 5 phases are complete in code (Razorpay test mode only, not yet
+          deployed). Live Supabase, Razorpay, and Redis integrations remain
+          untested until keys are configured — see{' '}
+          <span className="font-mono text-xs">TESTING.md</span>.
         </p>
 
         <div className="mt-6 space-y-2">

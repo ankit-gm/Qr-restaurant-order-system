@@ -12,7 +12,7 @@ All prices are displayed in **₹** and stored in integer **paise** (`100` paise
 - **Phase 2 (Next):** Staff login (`/login`), role guards, customer ordering (`/t/[qrToken]`), and protected live kitchen queue (`/kitchen`).
 - **Phase 3:** Waiter screen (`/waiter`) and billing with GST invoices (`/billing`).
 - **Phase 4 (Complete in code):** Admin console (`/admin`), menu CRUD + validated image upload (`menu-images`), GSTIN/GST/prefix settings, table QR generation/print/rotation, staff creation (server-only service role key), and last-admin protection trigger.
-- **Phase 5 (Next):** Razorpay test-mode checkout, idempotent webhooks, reports, and Vercel deployment.
+- **Phase 5 (Complete in code — TEST MODE ONLY, not deployed):** Guest online payment (only after billing lock), server-verified Razorpay Checkout, idempotent webhooks (`webhook_events`), manual `refund_required` admin workflow (no auto-refunds), IST sales & GST reports (`/admin/reports`), shared Upstash Redis rate limiter, and Vercel readiness docs.
 
 ---
 
@@ -24,30 +24,37 @@ All prices are displayed in **₹** and stored in integer **paise** (`100` paise
 npm install
 ```
 
-### 2. Configure environment variables
+### 2. Environment Variables (`.env.local`)
 
-Copy `.env.example` to `.env.local` (never commit `.env.local` — it is excluded by `.gitignore`):
+Copy `.env.example` to `.env.local` (never commit `.env.local` — excluded by `.gitignore`):
 
 ```bash
 cp .env.example .env.local
 ```
 
-Fill in:
-- `NEXT_PUBLIC_APP_URL` — `http://localhost:3000` locally (or your deployed domain in production)
-- `NEXT_PUBLIC_SUPABASE_URL` — Supabase Project Settings → API
-- `NEXT_PUBLIC_SUPABASE_ANON_KEY` — Supabase anon public key
-- `SUPABASE_SERVICE_ROLE_KEY` — Supabase service role key (**server-only**)
-- `NEXT_PUBLIC_RAZORPAY_KEY_ID`, `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET` — Razorpay Test Mode keys (needed in Phase 5)
+| Variable | Scope | Required | Purpose |
+| --- | --- | --- | --- |
+| `NEXT_PUBLIC_APP_URL` | Public | Yes | Base URL used inside table QR links (e.g. `http://localhost:3000` or your Vercel domain) |
+| `NEXT_PUBLIC_SUPABASE_URL` | Public | Yes | Supabase project URL (`Project Settings → API`) |
+| `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Public | Yes | Supabase anon public key |
+| `SUPABASE_SERVICE_ROLE_KEY` | **Server-only** | Yes | Supabase service role key (customer APIs, staff creation/banning, Razorpay webhooks). Never expose in client code |
+| `NEXT_PUBLIC_RAZORPAY_KEY_ID` | Public | Phase 5 | Razorpay **Test Mode** key ID (`rzp_test_...`) |
+| `RAZORPAY_KEY_ID` | **Server-only** | Phase 5 | Razorpay **Test Mode** key ID — server refuses `rzp_live_...` keys |
+| `RAZORPAY_KEY_SECRET` | **Server-only** | Phase 5 | Razorpay Test Mode secret (order creation + signature verification + payment fetch) |
+| `RAZORPAY_WEBHOOK_SECRET` | **Server-only** | Phase 5 | Secret configured on your Razorpay webhook endpoint (`x-razorpay-signature` HMAC) |
+| `UPSTASH_REDIS_REST_URL` | **Server-only** | Production | Upstash Redis REST URL for shared rate limiting across Vercel serverless instances |
+| `UPSTASH_REDIS_REST_TOKEN` | **Server-only** | Production | Upstash Redis REST bearer token |
 
-### 3. Apply database migrations & seed data (Supabase)
+### 3. SQL Migrations & Seed Data (Run in Exact Order)
 
-In the **Supabase Dashboard → SQL Editor**, run these files in order:
+In **Supabase Dashboard → SQL Editor**, run:
 
-1. `supabase/migrations/202612230001_schema.sql` — 10 tables, constraints, indexes
-2. `supabase/migrations/202612230002_security_and_rpcs.sql` — RLS, privilege revocations, all RPC functions
-3. `supabase/migrations/202612230003_storage.sql` — `menu-images` bucket and admin-only policies
+1. `supabase/migrations/202612230001_schema.sql` — 10 tables, constraints, indexes (`restaurants`, `staff`, `tables`, `table_sessions`, `menu_items`, `orders`, `order_items`, `payments`, `invoice_sequences`, `webhook_events`)
+2. `supabase/migrations/202612230002_security_and_rpcs.sql` — RLS on all 10 tables, privilege revocations, all hardened `SECURITY DEFINER` RPCs
+3. `supabase/migrations/202612230003_storage.sql` — `menu-images` bucket (5 MB JPEG/PNG/WebP) and admin-only policies
 4. `supabase/migrations/202612230004_protect_last_admin.sql` — trigger preventing deactivation/demotion of the last active admin
 5. `supabase/seed.sql` — **Spice Route Kitchen**, 6 tables with random QR tokens, 16 menu items in ₹
+6. *(Verification — rolls back cleanly)* `supabase/tests/rls_and_rpc_security.sql`
 
 ### 4. Create the first admin account (bootstrap)
 
@@ -109,4 +116,15 @@ Once your Supabase project is set up, run `supabase/tests/rls_and_rpc_security.s
 - Longest invoice format (`AAAA/26-27/99999`, 16 chars) and overflow rejection
 - CGST/SGST separate half-rate rounding consistency
 
-> **Note:** Until live Supabase keys are configured, `supabase/tests/rls_and_rpc_security.sql` and live Supabase connections are **untested**. Static SQL contract checks run under `npm run test`.
+> **Note:** Until live Supabase, Razorpay Test Mode, and Upstash Redis keys are configured, `supabase/tests/rls_and_rpc_security.sql` and all live integrations are **untested**. See `TESTING.md` for the full checklist.
+
+---
+
+## Vercel Deployment Checklist (Do Not Deploy Until Tested)
+
+1. Push the repository to GitHub (confirm `.env.local` is not committed).
+2. Import the project in Vercel and add every environment variable listed in Section 2 above (keep `RAZORPAY_KEY_ID` as `rzp_test_...` until full testing is done).
+3. Set `NEXT_PUBLIC_APP_URL` to your production domain so newly generated QR codes point to it.
+4. Configure Upstash Redis (`UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN`) so customer rate limiting is shared across serverless instances.
+5. In Razorpay Dashboard (Test Mode) → **Webhooks**, add `https://<your-domain>/api/webhooks/razorpay` with secret matching `RAZORPAY_WEBHOOK_SECRET`, subscribing to `payment.captured`, `order.paid`, and `payment.failed`.
+6. Run every item in `TESTING.md` end-to-end before switching to live customers.

@@ -18,7 +18,7 @@ export async function GET(request: Request) {
     );
   }
 
-  const limit = checkCustomerRateLimit(request, tokenParsed.data, 'menu');
+  const limit = await checkCustomerRateLimit(request, tokenParsed.data, 'menu');
   if (!limit.allowed) return rateLimitExceededResponse(limit);
 
   if (!isServiceRoleEnvConfigured()) {

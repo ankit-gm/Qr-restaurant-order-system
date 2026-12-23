@@ -112,6 +112,31 @@ Prerequisites: copy a real `qr_token` from `SELECT label, qr_token FROM public.t
 
 ---
 
-## 8. Pending Future Phases
+## 8. Razorpay Test Mode, Webhooks, Refunds, IST Reports & Shared Rate Limiting (Phase 5)
 
-- [ ] **Phase 5:** Razorpay test-mode Checkout, webhook signature verification (`x-razorpay-signature`), `webhook_events` deduplication, late capture `refund_required` alerts, and `/admin/reports`.
+Prerequisites: Razorpay **Test Mode** keys (`rzp_test_...`), webhook tunnel/endpoint pointing to `/api/webhooks/razorpay`, and Upstash Redis REST credentials.
+
+- [ ] **Live-key guardrail:** Confirm setting `RAZORPAY_KEY_ID=rzp_live_...` is refused (`assertRazorpayTestKey`).
+- [ ] **Guest online payment only after billing lock:**
+  - While session is `open`, `POST /api/customer/payments/create-order` returns `409` (`SESSION_NOT_LOCKED`) and **Pay Online** button is hidden.
+  - After billing locks the table to `billing`, the guest sees **Pay ₹… Online (Test Mode)** on `/t/<qrToken>` (Orders tab).
+  - Tampering with client request body to include `amount: 100` is ignored; server computes the bill from served `order_items` + snapshotted GST.
+- [ ] **Server-only verification:**
+  - Completing test-mode Checkout triggers `POST /api/customer/payments/verify`, which checks HMAC signature **and** calls `razorpay.payments.fetch(...)` to confirm `captured`, `order_id`, `INR`, and exact `amount` before closing the session and issuing an invoice.
+  - If Razorpay returns `authorized` (not yet `captured`), API returns `202 pending_verification` and does **NOT** close the session.
+  - Dismissing Checkout triggers `POST /api/customer/payments/fail`, marking the pending attempt `failed`.
+- [ ] **Webhooks (Test Mode Dashboard / ngrok / Vercel preview):**
+  - Unsigned or invalid `x-razorpay-signature` returns `401` and is not processed.
+  - Replaying the same `x-razorpay-event-id` returns `200 { duplicate: true }` without double-invoicing.
+  - Out-of-order `payment.failed` after `payment.captured` leaves the payment `paid`.
+  - Wrong-amount or wrong-currency `payment.captured` returns `400`, logs `webhook_events.status = 'failed'`, and does **not** close the session.
+  - Late capture after session reopened, cash-settled, or Checkout dismissed flags the payment `refund_required` with **no** second invoice and appears in `/admin` → **Refunds**.
+  - Clicking **Mark Refunded** in `/admin` only updates the DB manually (never sends an automatic Razorpay refund).
+- [ ] **IST Sales & GST Reports (`/admin/reports`):**
+  - Create paid cash & online payments around midnight IST (e.g. `18:20 UTC` = `23:50 IST` vs `18:40 UTC` = `00:10 IST` next day) and verify they bucket into the correct **India Standard Time** calendar dates.
+  - Verify totals match Cash + Online, CGST === SGST, GST === CGST + SGST, and CSV export matches the table.
+  - Verify non-admin roles receive `403` / `/unauthorized`.
+- [ ] **Shared Production Rate Limiter (Upstash Redis):**
+  - Configure `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN`.
+  - Confirm hitting `/api/customer/orders` or `/api/customer/payments/create-order` past the limit returns `429` consistently across multiple server instances/restarts.
+- [ ] **Deployment (NOT done yet):** Vercel deployment & live webhook URL testing remain pending until you approve deployment.

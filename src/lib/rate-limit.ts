@@ -9,14 +9,17 @@ export interface RateLimiter {
   check(key: string): RateLimitResult;
 }
 
+export interface AsyncRateLimiter {
+  check(key: string): Promise<RateLimitResult>;
+}
+
 interface BucketEntry {
   timestamps: number[];
 }
 
 /**
- * In-memory sliding window rate limiter suitable for local dev and single-instance
- * deployments. For multi-instance / serverless production, swap in a Redis/Upstash
- * implementation adhering to the same RateLimiter interface.
+ * In-memory sliding window rate limiter for local development and single-process runs.
+ * In multi-instance production (e.g. Vercel serverless), use UpstashRedisRateLimiter.
  */
 export class InMemorySlidingWindowRateLimiter implements RateLimiter {
   private readonly buckets = new Map<string, BucketEntry>();
@@ -76,6 +79,66 @@ export class InMemorySlidingWindowRateLimiter implements RateLimiter {
         this.buckets.set(key, { timestamps: kept });
       }
     }
+  }
+}
+
+/**
+ * Shared production rate limiter backed by Upstash Redis REST API.
+ * Uses a fixed-window atomic INCR + PEXPIRE pipeline over HTTPS so limits are
+ * enforced consistently across all serverless / edge instances without extra SDKs.
+ */
+export class UpstashRedisRateLimiter implements AsyncRateLimiter {
+  private readonly restUrl: string;
+
+  constructor(
+    restUrl: string,
+    private readonly restToken: string,
+    private readonly limit: number,
+    private readonly windowMs: number,
+    private readonly fetchImpl: typeof fetch = fetch,
+    private readonly now: () => number = () => Date.now()
+  ) {
+    this.restUrl = restUrl.replace(/\/+$/, '');
+    if (limit <= 0 || windowMs <= 0) {
+      throw new Error('limit and windowMs must be positive numbers');
+    }
+  }
+
+  async check(key: string): Promise<RateLimitResult> {
+    const currentTime = this.now();
+    const bucket = Math.floor(currentTime / this.windowMs);
+    const resetAtMs = (bucket + 1) * this.windowMs;
+    const redisKey = `rl:${key}:${bucket}`;
+
+    const response = await this.fetchImpl(`${this.restUrl}/pipeline`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${this.restToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify([
+        ['INCR', redisKey],
+        ['PEXPIRE', redisKey, String(this.windowMs + 1000)],
+      ]),
+      cache: 'no-store',
+    });
+
+    if (!response.ok) {
+      throw new Error(`Upstash rate limit request failed with status ${response.status}`);
+    }
+
+    const results = (await response.json()) as Array<{ result?: number; error?: string }>;
+    const count = Number(results[0]?.result ?? 0);
+    if (!Number.isFinite(count) || count <= 0) {
+      throw new Error('Unexpected Upstash rate limit response');
+    }
+
+    return {
+      allowed: count <= this.limit,
+      limit: this.limit,
+      remaining: Math.max(0, this.limit - count),
+      resetAtMs,
+    };
   }
 }
 

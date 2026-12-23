@@ -53,7 +53,20 @@ interface AdminDashboardProps {
   staffName: string;
 }
 
-type AdminTab = 'menu' | 'tables' | 'staff' | 'settings';
+type AdminTab = 'menu' | 'tables' | 'staff' | 'refunds' | 'settings';
+
+interface RefundAlertView {
+  id: string;
+  tableLabel: string;
+  status: 'refund_required' | 'refunded';
+  needsRefund: boolean;
+  totalPaise: number;
+  razorpayOrderId: string | null;
+  razorpayPaymentId: string | null;
+  refundReason: string | null;
+  paidAt: string | null;
+  flaggedAt: string | null;
+}
 
 const MAX_UPLOAD_BYTES = 5 * 1024 * 1024;
 const ALLOWED_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
@@ -69,6 +82,7 @@ export function AdminDashboard({ restaurantName, staffName }: AdminDashboardProp
   const [staffList, setStaffList] = useState<StaffView[]>([]);
   const [currentStaffId, setCurrentStaffId] = useState<string | null>(null);
   const [settings, setSettings] = useState<RestaurantSettings | null>(null);
+  const [refunds, setRefunds] = useState<RefundAlertView[]>([]);
   const [refundAlertsCount, setRefundAlertsCount] = useState(0);
   const [qrVersion, setQrVersion] = useState(0);
 
@@ -109,19 +123,21 @@ export function AdminDashboard({ restaurantName, staffName }: AdminDashboardProp
   const [rotateTarget, setRotateTarget] = useState<TableView | null>(null);
   const [deleteMenuTarget, setDeleteMenuTarget] = useState<MenuItemView | null>(null);
   const [deactivateTarget, setDeactivateTarget] = useState<StaffView | null>(null);
+  const [refundTarget, setRefundTarget] = useState<RefundAlertView | null>(null);
   const [busyAction, setBusyAction] = useState(false);
   const inFlightRef = useRef(false);
 
   const loadAll = useCallback(async () => {
     try {
-      const [menuRes, tablesRes, staffRes, settingsRes] = await Promise.all([
+      const [menuRes, tablesRes, staffRes, settingsRes, refundsRes] = await Promise.all([
         fetch('/api/admin/menu', { cache: 'no-store' }),
         fetch('/api/admin/tables', { cache: 'no-store' }),
         fetch('/api/admin/staff', { cache: 'no-store' }),
         fetch('/api/admin/settings', { cache: 'no-store' }),
+        fetch('/api/admin/refunds', { cache: 'no-store' }),
       ]);
 
-      if (!menuRes.ok || !tablesRes.ok || !staffRes.ok || !settingsRes.ok) {
+      if (!menuRes.ok || !tablesRes.ok || !staffRes.ok || !settingsRes.ok || !refundsRes.ok) {
         setError('Could not load all admin data. Check your login and Supabase setup.');
         return;
       }
@@ -136,12 +152,14 @@ export function AdminDashboard({ restaurantName, staffName }: AdminDashboardProp
         restaurant: RestaurantSettings;
         refundAlertsCount: number;
       };
+      const refundsData = (await refundsRes.json()) as { refunds: RefundAlertView[] };
 
       setMenuItems(menuData.items);
       setTables(tablesData.tables);
       setStaffList(staffData.staff);
       setCurrentStaffId(staffData.currentStaffId);
       setSettings(settingsData.restaurant);
+      setRefunds(refundsData.refunds);
       setRefundAlertsCount(settingsData.refundAlertsCount);
 
       setSettingsName(settingsData.restaurant.name);
@@ -459,6 +477,32 @@ export function AdminDashboard({ restaurantName, staffName }: AdminDashboardProp
     await loadAll();
   }
 
+  async function handleMarkRefunded(note: string) {
+    if (!refundTarget || inFlightRef.current) return;
+    inFlightRef.current = true;
+    setBusyAction(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await fetch(`/api/admin/refunds/${refundTarget.id}/mark-refunded`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ note }),
+      });
+      const data = (await res.json()) as { error?: string };
+      if (!res.ok) {
+        setError(data.error ?? 'Could not mark payment refunded.');
+        return;
+      }
+      setNotice('Marked as refunded manually (no automatic refund was sent).');
+      setRefundTarget(null);
+      await loadAll();
+    } finally {
+      inFlightRef.current = false;
+      setBusyAction(false);
+    }
+  }
+
   async function handleSaveSettings(e: FormEvent) {
     e.preventDefault();
     setError(null);
@@ -523,6 +567,9 @@ export function AdminDashboard({ restaurantName, staffName }: AdminDashboardProp
             <Link href="/billing" className="rounded-lg border border-stone-200 px-2.5 py-1.5 font-medium text-stone-700 hover:bg-stone-50">
               Billing
             </Link>
+            <Link href="/admin/reports" className="rounded-lg border border-stone-200 px-2.5 py-1.5 font-medium text-stone-700 hover:bg-stone-50">
+              Reports
+            </Link>
             <span className="hidden text-stone-500 md:inline">{staffName}</span>
             <LogoutButton />
           </div>
@@ -534,6 +581,7 @@ export function AdminDashboard({ restaurantName, staffName }: AdminDashboardProp
               ['menu', 'Menu'],
               ['tables', 'Tables & QR'],
               ['staff', 'Staff'],
+              ['refunds', refundAlertsCount > 0 ? `Refunds (${refundAlertsCount})` : 'Refunds'],
               ['settings', 'GST & Settings'],
             ] as const
           ).map(([key, label]) => (
@@ -560,11 +608,15 @@ export function AdminDashboard({ restaurantName, staffName }: AdminDashboardProp
         {refundAlertsCount > 0 && (
           <div className="flex items-center justify-between rounded-xl border border-red-300 bg-red-50 px-4 py-2.5 text-sm font-medium text-red-900">
             <span>
-              {refundAlertsCount} payment(s) flagged for refund (late online capture).
+              {refundAlertsCount} payment(s) flagged for manual refund (late online capture).
             </span>
-            <Link href="/billing" className="text-xs font-bold underline">
-              Review in Billing
-            </Link>
+            <button
+              type="button"
+              onClick={() => setTab('refunds')}
+              className="text-xs font-bold underline"
+            >
+              Review Refunds
+            </button>
           </div>
         )}
 
@@ -990,6 +1042,67 @@ export function AdminDashboard({ restaurantName, staffName }: AdminDashboardProp
               })}
             </div>
           </div>
+        ) : tab === 'refunds' ? (
+          <div className="space-y-3">
+            <div className="rounded-2xl border border-stone-200 bg-white p-4 text-xs text-stone-600 shadow-sm">
+              Late online captures (after a session was reopened, closed, settled by
+              cash, or cancelled) appear here as <strong>refund_required</strong>.
+              Refunds are <strong>never</strong> sent automatically — issue the
+              refund in the Razorpay Dashboard first, then click{' '}
+              <strong>Mark Refunded</strong> to record it here.
+            </div>
+
+            {refunds.length === 0 ? (
+              <div className="rounded-2xl border border-dashed border-stone-300 bg-white p-8 text-center text-sm text-stone-500">
+                No refund alerts.
+              </div>
+            ) : (
+              refunds.map((item) => (
+                <article
+                  key={item.id}
+                  className={`flex flex-wrap items-center justify-between gap-3 rounded-2xl border bg-white p-4 shadow-sm ${
+                    item.status === 'refund_required'
+                      ? 'border-red-300'
+                      : 'border-stone-200'
+                  }`}
+                >
+                  <div className="space-y-0.5 text-xs">
+                    <p className="text-sm font-bold text-stone-900">
+                      Table {item.tableLabel} ·{' '}
+                      {formatINR(item.totalPaise, { showDecimals: true })}
+                    </p>
+                    <p className="font-mono text-[11px] text-stone-600">
+                      Order: {item.razorpayOrderId ?? '—'} · Payment:{' '}
+                      {item.razorpayPaymentId ?? '—'}
+                    </p>
+                    {item.refundReason && (
+                      <p className="text-red-800">{item.refundReason}</p>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-2 text-xs">
+                    <span
+                      className={`rounded-full px-2.5 py-0.5 font-bold ${
+                        item.status === 'refund_required'
+                          ? 'bg-red-100 text-red-800'
+                          : 'bg-stone-200 text-stone-700'
+                      }`}
+                    >
+                      {item.status.replace('_', ' ')}
+                    </span>
+                    {item.status === 'refund_required' && (
+                      <button
+                        type="button"
+                        onClick={() => setRefundTarget(item)}
+                        className="rounded-lg bg-stone-900 px-3 py-1.5 font-bold text-white hover:bg-stone-800"
+                      >
+                        Mark Refunded
+                      </button>
+                    )}
+                  </div>
+                </article>
+              ))
+            )}
+          </div>
         ) : (
           <form
             onSubmit={handleSaveSettings}
@@ -1128,6 +1241,20 @@ export function AdminDashboard({ restaurantName, staffName }: AdminDashboardProp
         onConfirm={() => {
           if (deactivateTarget) return handleToggleStaffActive(deactivateTarget);
         }}
+      />
+
+      <ConfirmDialog
+        open={refundTarget !== null}
+        title={`Mark ${formatINR(refundTarget?.totalPaise ?? 0, { showDecimals: true })} refunded?`}
+        description="Only confirm AFTER you have manually issued the refund inside the Razorpay Dashboard. This app never sends refunds automatically."
+        confirmLabel="Mark Refunded"
+        confirmVariant="primary"
+        optionalReason
+        reasonLabel="Refund reference / note"
+        reasonPlaceholder="e.g. rfnd_Test123456 in Razorpay"
+        busy={busyAction}
+        onCancel={() => setRefundTarget(null)}
+        onConfirm={handleMarkRefunded}
       />
     </div>
   );

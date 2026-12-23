@@ -3,21 +3,48 @@ import { NextResponse } from 'next/server';
 import {
   buildCustomerRateLimitKey,
   InMemorySlidingWindowRateLimiter,
+  UpstashRedisRateLimiter,
+  type AsyncRateLimiter,
   type RateLimitResult,
 } from '@/lib/rate-limit';
 
-export const customerMenuLimiter = new InMemorySlidingWindowRateLimiter(
-  60,
-  60_000
-);
-export const customerStatusLimiter = new InMemorySlidingWindowRateLimiter(
-  90,
-  60_000
-);
-export const customerOrderLimiter = new InMemorySlidingWindowRateLimiter(
-  12,
-  60_000
-);
+export type CustomerRateLimitAction =
+  | 'menu'
+  | 'status'
+  | 'order'
+  | 'payment';
+
+const LIMITS: Record<CustomerRateLimitAction, { limit: number; windowMs: number }> = {
+  menu: { limit: 60, windowMs: 60_000 },
+  status: { limit: 90, windowMs: 60_000 },
+  order: { limit: 12, windowMs: 60_000 },
+  payment: { limit: 15, windowMs: 60_000 },
+};
+
+const fallbackLimiters: Record<CustomerRateLimitAction, InMemorySlidingWindowRateLimiter> = {
+  menu: new InMemorySlidingWindowRateLimiter(LIMITS.menu.limit, LIMITS.menu.windowMs),
+  status: new InMemorySlidingWindowRateLimiter(LIMITS.status.limit, LIMITS.status.windowMs),
+  order: new InMemorySlidingWindowRateLimiter(LIMITS.order.limit, LIMITS.order.windowMs),
+  payment: new InMemorySlidingWindowRateLimiter(LIMITS.payment.limit, LIMITS.payment.windowMs),
+};
+
+let warnedMissingSharedStore = false;
+
+function getSharedLimiter(action: CustomerRateLimitAction): AsyncRateLimiter | null {
+  const url = process.env.UPSTASH_REDIS_REST_URL;
+  const token = process.env.UPSTASH_REDIS_REST_TOKEN;
+  if (!url || !token) {
+    if (process.env.NODE_ENV === 'production' && !warnedMissingSharedStore) {
+      warnedMissingSharedStore = true;
+      console.warn(
+        '[rate-limit] UPSTASH_REDIS_REST_URL/TOKEN not set in production. Falling back to per-instance memory limiter — configure Upstash Redis for shared limits across serverless instances.'
+      );
+    }
+    return null;
+  }
+  const cfg = LIMITS[action];
+  return new UpstashRedisRateLimiter(url, token, cfg.limit, cfg.windowMs);
+}
 
 export function isServiceRoleEnvConfigured(): boolean {
   return Boolean(
@@ -35,15 +62,23 @@ export function getClientIp(request: Request): string {
   return request.headers.get('x-real-ip')?.trim() || 'unknown';
 }
 
-export function checkCustomerRateLimit(
+export async function checkCustomerRateLimit(
   request: Request,
   qrToken: string,
-  action: 'menu' | 'status' | 'order'
-): RateLimitResult {
+  action: CustomerRateLimitAction
+): Promise<RateLimitResult> {
   const key = buildCustomerRateLimitKey(getClientIp(request), qrToken, action);
-  if (action === 'menu') return customerMenuLimiter.check(key);
-  if (action === 'status') return customerStatusLimiter.check(key);
-  return customerOrderLimiter.check(key);
+  const shared = getSharedLimiter(action);
+  if (shared) {
+    try {
+      return await shared.check(key);
+    } catch (err) {
+      console.error('[rate-limit] Shared Redis limiter failed, failing closed or falling back:', err);
+      // Fail-open to local instance limiter rather than blocking legitimate dining guests.
+      return fallbackLimiters[action].check(key);
+    }
+  }
+  return fallbackLimiters[action].check(key);
 }
 
 export function rateLimitExceededResponse(result: RateLimitResult): NextResponse {
