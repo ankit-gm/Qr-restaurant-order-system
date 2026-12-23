@@ -2,7 +2,8 @@ import Link from 'next/link';
 
 export default function HomePage() {
   const routes = [
-    { label: 'Customer Ordering', path: '/t/[qrToken]', phase: 'Phase 2', href: null },
+    { label: 'Customer UI Demo (Local Only)', path: '/demo', phase: 'Demo', href: '/demo' },
+    { label: 'Customer Ordering (Live QR)', path: '/t/[qrToken]', phase: 'Needs DB', href: null },
     { label: 'Staff Login', path: '/login', phase: 'Ready', href: '/login' },
     { label: 'Kitchen Queue', path: '/kitchen', phase: 'Ready', href: '/kitchen' },
     { label: 'Waiter Desk', path: '/waiter', phase: 'Ready', href: '/waiter' },
