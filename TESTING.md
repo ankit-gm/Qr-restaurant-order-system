@@ -10,7 +10,8 @@ Everything listed below has **NOT been tested against a live Supabase project or
   1. `supabase/migrations/202612230001_schema.sql`
   2. `supabase/migrations/202612230002_security_and_rpcs.sql`
   3. `supabase/migrations/202612230003_storage.sql`
-  4. `supabase/seed.sql`
+  4. `supabase/migrations/202612230004_protect_last_admin.sql`
+  5. `supabase/seed.sql`
 - [ ] **Security & business-logic SQL test passes:**
   - Run `supabase/tests/rls_and_rpc_security.sql` in SQL Editor.
   - Expected: completes with zero errors and rolls back leaving **zero** test rows behind (check `restaurants`, `staff`, `auth.users`, `invoice_sequences`).
@@ -86,7 +87,31 @@ Prerequisites: copy a real `qr_token` from `SELECT label, qr_token FROM public.t
 
 ---
 
-## 7. Pending Future Phases
+## 7. Admin Console, QR Codes & Staff Lifecycle (Phase 4)
 
-- [ ] **Phase 4:** Admin CRUD (`/admin`), Storage image upload (`menu-images`), GSTIN/GST rate/prefix settings, table QR generation & token rotation.
+- [ ] Unauthenticated visit to `/admin` or `/admin/tables/<id>/print` redirects to `/login`; `kitchen`, `waiter`, and `billing` accounts redirect to `/unauthorized` and receive `403` on every `/api/admin/**` route.
+- [ ] Cross-restaurant check: Admin of Restaurant B cannot view, edit, delete, upload into, rotate QR for, or manage staff of Restaurant A.
+- [ ] **First admin bootstrap:** Follow README Step 4 to create the first admin Auth user + `public.staff` row and verify login redirects to `/admin`.
+- [ ] **Menu & image uploads:**
+  - Create/edit dish with ₹ price and toggle Sold Out / Available; verify `/t/<qrToken>` hides Sold Out dishes.
+  - Upload valid JPEG, PNG, and WebP images (< 5 MB) and verify they render from `menu-images`.
+  - Try uploading an SVG/HTML file renamed to `.jpg` and a > 5 MB file — both must be rejected by `/api/admin/menu/upload`.
+  - Change a dish price while an order is open and verify the open order and past invoices keep their original snapshotted `unit_price_paise`.
+- [ ] **GST & restaurant settings:**
+  - Change GST rate (e.g. `5%` → `12%`) and GSTIN; verify open `table_sessions` and paid `payments` keep their original snapshotted GST rate & GSTIN, while new table visits pick up the new rate.
+  - Verify 5-char invoice prefix and invalid GSTIN are rejected.
+- [ ] **Tables & QR codes:**
+  - Create a table, preview QR, download PNG & SVG, open `/admin/tables/<id>/print` and verify card scans to `/t/<random-token>`.
+  - Click **Regenerate QR** → verify confirmation modal warns old QR stops working; after confirming, verify the old URL returns `404` and the new QR opens the menu.
+- [ ] **Staff creation, deactivation & last-admin protection:**
+  - Create a new `waiter` account in `/admin` (confirm service role key is never present in browser network/bundle).
+  - Deactivate that waiter while they are logged in → verify their very next request to `/waiter` or `/api/waiter/overview` is blocked immediately and Auth refresh fails (banned).
+  - Reactivate the waiter → verify login works again.
+  - Attempt to deactivate or demote the **last active admin** (via UI or direct API/SQL call) → must be rejected with `409` / `LAST_ADMIN_PROTECTED` (including under two concurrent requests).
+  - Deleting a menu item referenced by past orders returns `409` prompting to mark it unavailable instead.
+
+---
+
+## 8. Pending Future Phases
+
 - [ ] **Phase 5:** Razorpay test-mode Checkout, webhook signature verification (`x-razorpay-signature`), `webhook_events` deduplication, late capture `refund_required` alerts, and `/admin/reports`.

@@ -29,6 +29,7 @@ const ERROR_MAP: Array<{ prefix: string; status: number; message: string }> = [
   { prefix: 'ALREADY_PAID', status: 409, message: 'This table session has already been paid.' },
   { prefix: 'AMOUNT_MISMATCH', status: 400, message: 'Payment amount does not match the server bill total.' },
   { prefix: 'CURRENCY_MISMATCH', status: 400, message: 'Payment currency must be INR.' },
+  { prefix: 'LAST_ADMIN_PROTECTED', status: 409, message: 'Cannot deactivate, demote, or delete the last active admin.' },
 ];
 
 export function mapRpcError(rawMessage: string | null | undefined): MappedRpcError {

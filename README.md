@@ -11,8 +11,8 @@ All prices are displayed in **₹** and stored in integer **paise** (`100` paise
 - **Phase 1 (Complete):** Project scaffold, `.env.example`, Supabase clients, currency/GST/invoice helpers, pluggable rate limiter, 10-table SQL schema, hardened RLS & `SECURITY DEFINER` RPCs, Storage bucket, seed data, unit + SQL contract tests.
 - **Phase 2 (Next):** Staff login (`/login`), role guards, customer ordering (`/t/[qrToken]`), and protected live kitchen queue (`/kitchen`).
 - **Phase 3:** Waiter screen (`/waiter`) and billing with GST invoices (`/billing`).
-- **Phase 4:** Admin dashboard (`/admin`) and QR code generation.
-- **Phase 5:** Razorpay test-mode checkout, idempotent webhooks, reports, and Vercel deployment.
+- **Phase 4 (Complete in code):** Admin console (`/admin`), menu CRUD + validated image upload (`menu-images`), GSTIN/GST/prefix settings, table QR generation/print/rotation, staff creation (server-only service role key), and last-admin protection trigger.
+- **Phase 5 (Next):** Razorpay test-mode checkout, idempotent webhooks, reports, and Vercel deployment.
 
 ---
 
@@ -46,12 +46,33 @@ In the **Supabase Dashboard → SQL Editor**, run these files in order:
 1. `supabase/migrations/202612230001_schema.sql` — 10 tables, constraints, indexes
 2. `supabase/migrations/202612230002_security_and_rpcs.sql` — RLS, privilege revocations, all RPC functions
 3. `supabase/migrations/202612230003_storage.sql` — `menu-images` bucket and admin-only policies
-4. `supabase/seed.sql` — **Spice Route Kitchen**, 6 tables with random QR tokens, 16 menu items in ₹
+4. `supabase/migrations/202612230004_protect_last_admin.sql` — trigger preventing deactivation/demotion of the last active admin
+5. `supabase/seed.sql` — **Spice Route Kitchen**, 6 tables with random QR tokens, 16 menu items in ₹
 
-### 4. Create the first admin staff user
+### 4. Create the first admin account (bootstrap)
 
-1. In Supabase Dashboard → **Authentication → Users**, create your admin user.
-2. Copy its UUID and run the commented `INSERT INTO public.staff ...` snippet at the bottom of `supabase/seed.sql`.
+Because `/admin` requires an existing active `admin` staff account, you bootstrap the **first** admin once in Supabase:
+
+1. Open **Supabase Dashboard → Authentication → Users → Add user → Create new user**.
+2. Enter your admin email and a strong password, and check **Auto Confirm User**.
+3. Copy the newly created user's **UUID** (`id` column).
+4. Open **SQL Editor** and run (replacing `<AUTH_USER_UUID>`, name, and email):
+
+```sql
+insert into public.staff (restaurant_id, user_id, name, email, role, is_active)
+values (
+  '11111111-1111-4111-8111-111111111111',
+  '<AUTH_USER_UUID>',
+  'Owner Admin',
+  'owner@spiceroutekitchen.example',
+  'admin',
+  true
+);
+```
+
+5. Sign in at `http://localhost:3000/login` — you will be redirected to `/admin`, where you can create additional `kitchen`, `waiter`, `billing`, and backup `admin` staff accounts directly from the **Staff** tab (using the server-only `SUPABASE_SERVICE_ROLE_KEY`).
+
+> Never put `SUPABASE_SERVICE_ROLE_KEY` in any `NEXT_PUBLIC_*` variable or client code. The first admin trigger (`trg_protect_last_active_admin`) ensures your last active admin cannot be accidentally deactivated or demoted.
 
 ### 5. Run checks and dev server
 
