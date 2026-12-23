@@ -60,8 +60,33 @@ Prerequisites: copy a real `qr_token` from `SELECT label, qr_token FROM public.t
 
 ---
 
-## 5. Pending Future Phases
+## 5. Waiter Desk (Phase 3)
 
-- [ ] **Phase 3:** Waiter screen (`/waiter`), `confirm_table_session`, `reject_pending_session`, `cancel_order`, billing lock/reopen, cash payment, and sequential GST invoice receipt.
+- [ ] Unauthenticated visit to `/waiter` redirects to `/login?next=/waiter`; `kitchen` and `billing` accounts redirect to `/unauthorized` (API returns `403`).
+- [ ] First order (and any follow-up order before confirmation) appears on `/waiter` under **Confirm First Order** and does **NOT** appear on `/kitchen` (`GET /api/kitchen/orders` excludes `pending_confirmation`).
+- [ ] Clicking **Confirm & Send** opens a confirmation modal; confirming releases **all** pending orders for that table session to `new`, and they appear on `/kitchen` immediately.
+- [ ] Rapidly double-clicking **Confirm & Send**, **Reject & Close**, or **Cancel Order** sends only a single request (`inFlightRef` + modal busy state + DB locks).
+- [ ] Clicking **Reject Fake** requires a reason (≥ 3 chars), cancels all pending orders, closes the session with `close_reason = 'rejected'`, and leaves the table free for a new session.
+- [ ] Orders in `ready` appear under **Ready to Serve**; **Mark Served** calls `advance_order_status(..., 'served')`.
+- [ ] Cancelling an unserved order (`new`, `cooking`, or `ready`) requires a reason, marks it `cancelled`, and excludes it from billing. Cancelling a `served` order or an order inside a `billing`-locked session fails (`409`).
+- [ ] Realtime updates refresh `/waiter` when new orders arrive or kitchen marks orders `ready` (with 10s fallback polling).
+
+---
+
+## 6. Billing Desk & Printable GST Invoices (Phase 3)
+
+- [ ] Unauthenticated visit to `/billing` or `/billing/invoice/<id>` redirects to `/login`; `kitchen` and `waiter` accounts redirect to `/unauthorized` (APIs return `403`).
+- [ ] Tables with any unserved order (`pending_confirmation`, `new`, `cooking`, `ready`) disable **Lock Table & Start Billing** and API returns `409` (`UNSERVED_ORDERS`).
+- [ ] Clicking **Lock Table & Start Billing** opens a confirmation modal; confirming transitions session to `billing` and pauses new customer orders (`BILLING_IN_PROGRESS`).
+- [ ] Clicking **Reopen Table** opens a confirmation modal (optional reason), returns the session to `open`, and marks any pending online payment attempts `failed`.
+- [ ] Clicking **Mark Cash Paid** opens a confirmation modal displaying the final ₹ total; confirming double-click safely records cash payment, allocates sequential invoice `SRK/<YY-YY>/00001` (≤ 16 chars), marks leftover pending online attempts `failed`, closes the session (`close_reason = 'paid'`), and links directly to `/billing/invoice/<paymentId>`.
+- [ ] Opening `/billing/invoice/<paymentId>` displays legal name, address, GSTIN snapshot, invoice number, IST date/time, table label, payment method, line items, subtotal, separate CGST/SGST, total GST, and grand total in ₹.
+- [ ] Switching between **80mm Receipt** and **A4 Tax Invoice** and clicking **Print Invoice** prints cleanly with no clipped text, toolbar hidden (`print:hidden`), and matching `@page` size on both a narrow receipt printer and an A4 sheet.
+- [ ] Cross-restaurant check: billing/admin user from Restaurant B gets `404` when opening `/billing/invoice/<restaurant-A-payment-id>` or calling `/api/billing/invoices/<id>`.
+
+---
+
+## 7. Pending Future Phases
+
 - [ ] **Phase 4:** Admin CRUD (`/admin`), Storage image upload (`menu-images`), GSTIN/GST rate/prefix settings, table QR generation & token rotation.
 - [ ] **Phase 5:** Razorpay test-mode Checkout, webhook signature verification (`x-razorpay-signature`), `webhook_events` deduplication, late capture `refund_required` alerts, and `/admin/reports`.

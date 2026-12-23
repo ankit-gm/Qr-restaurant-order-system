@@ -5,8 +5,8 @@ export default function HomePage() {
     { label: 'Customer Ordering', path: '/t/[qrToken]', phase: 'Phase 2', href: null },
     { label: 'Staff Login', path: '/login', phase: 'Ready', href: '/login' },
     { label: 'Kitchen Queue', path: '/kitchen', phase: 'Ready', href: '/kitchen' },
-    { label: 'Waiter Desk', path: '/waiter', phase: 'Phase 3', href: null },
-    { label: 'Billing & GST Invoices', path: '/billing', phase: 'Phase 3', href: null },
+    { label: 'Waiter Desk', path: '/waiter', phase: 'Ready', href: '/waiter' },
+    { label: 'Billing & GST Invoices', path: '/billing', phase: 'Ready', href: '/billing' },
     { label: 'Admin & QR Codes', path: '/admin', phase: 'Phase 4', href: null },
     { label: 'Reports & Razorpay', path: '/admin/reports', phase: 'Phase 5', href: null },
   ];
@@ -21,10 +21,10 @@ export default function HomePage() {
           QR Table Ordering
         </h1>
         <p className="mt-2 text-sm leading-6 text-stone-600">
-          Phase 2 complete in code: staff login, role guards, customer ordering
-          at <span className="font-mono text-xs">/t/[qrToken]</span>, and the
-          protected live kitchen queue. Live Supabase flows remain untested
-          until keys are configured (see <span className="font-mono text-xs">TESTING.md</span>).
+          Phase 3 complete in code: staff auth, customer ordering, live kitchen
+          queue, waiter desk, billing lock/reopen, cash settlement, and printable
+          80mm/A4 GST invoices. Live Supabase flows remain untested (see{' '}
+          <span className="font-mono text-xs">TESTING.md</span>).
         </p>
 
         <div className="mt-6 space-y-2">

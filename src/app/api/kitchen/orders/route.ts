@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { requireStaffApi } from '@/lib/auth';
+import { KITCHEN_VISIBLE_STATUSES } from '@/lib/order-visibility';
 import { createSupabaseServerClient } from '@/lib/supabase/server';
 
 export async function GET() {
@@ -14,7 +15,7 @@ export async function GET() {
       'id, table_id, table_session_id, order_number, status, customer_note, created_at, confirmed_at, cooking_at, ready_at'
     )
     .eq('restaurant_id', auth.staff.restaurantId)
-    .in('status', ['new', 'cooking', 'ready'])
+    .in('status', [...KITCHEN_VISIBLE_STATUSES])
     .order('created_at', { ascending: true });
 
   if (ordersError) {
